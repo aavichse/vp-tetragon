@@ -1,0 +1,17 @@
+{
+  "name": "Tetragon",
+  "build": {
+    "dockerfile": "../../Dockerfile.dev",
+    "context": "../.."
+  },
+  "workspaceMount": "source=${localWorkspaceFolder},target=/go/src/github.com/cilium/tetragon,type=bind",
+  "workspaceFolder": "/go/src/github.com/cilium/tetragon",
+  "overrideCommand": true,
+  "remoteUser": "root",
+  "postCreateCommand": "git config --global --add safe.directory /go/src/github.com/cilium/tetragon",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {
+      "moby": false
+    }
+  }
+}

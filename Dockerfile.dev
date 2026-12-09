@@ -1,7 +1,10 @@
 FROM quay.io/cilium/clang:969f95f8ef7923af36bf657ba6d4c65691f56882@sha256:ff83e52d3ea150b3d93e4ae40ae86620003ac3f6d91fe6e939dcc95469f83ff2 AS bpf-builder
 WORKDIR /go/src/github.com/cilium/tetragon
-RUN apt-get update
-RUN apt-get install -y linux-libc-dev
+RUN find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
+    -exec sed -i 's|http://deb.debian.org|https://deb.debian.org|g; s|http://security.debian.org|https://security.debian.org|g' {} + && \
+    printf 'Acquire::Retries "2";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Update::Error-Mode "any";\n' > /etc/apt/apt.conf.d/80-build-network && \
+    apt-get update && \
+    apt-get install -y linux-libc-dev
 COPY . ./
 RUN make tetragon-bpf LOCAL_CLANG=1
 
@@ -10,7 +13,10 @@ COPY . ./
 
 
 FROM docker.io/library/golang:1.27.3@sha256:957861185dbf29d93668ace41e011d091c6e779953d47f0316ef2cc58e28fe2b
-RUN apt-get update -y &&    \
+RUN find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) \
+    -exec sed -i 's|http://deb.debian.org|https://deb.debian.org|g; s|http://security.debian.org|https://security.debian.org|g' {} + && \
+    printf 'Acquire::Retries "2";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAPT::Update::Error-Mode "any";\n' > /etc/apt/apt.conf.d/80-build-network && \
+    apt-get update -y &&    \
     apt-get upgrade -y &&   \
     apt-get install -y      \
 	linux-libc-dev      \
@@ -28,14 +34,21 @@ RUN apt-get update -y &&    \
 	file                \
 	strace              \
 	jq                  \
-	less
+	less                \
+	dwarves             \
+	clang               \
+	llvm                \
+	$(case "$(dpkg --print-architecture)" in \
+	    amd64) echo gcc-multilib ;; \
+	    arm64) echo gcc-arm-linux-gnueabihf libc6-dev-armhf-cross ;; \
+	  esac)
 RUN mkdir -p /etc/tetragon/tetragon.conf.d/ && \
     mkdir -p /etc/tetragon/tetragon.tp.d/
 COPY --from=bpf-builder /go/src/github.com/cilium/tetragon/bpf/objs/*.o /var/lib/tetragon/
 COPY --from=bpftool  /bin/bpftool /usr/bin/
 WORKDIR /go/src/github.com/cilium/tetragon
 COPY . ./
-RUN make tetragon tetra test-compile contrib-progs
+RUN make tetragon tetra test-compile tester-progs
 
 
 ENV TETRAGON_PROCFS=/procRoot/
