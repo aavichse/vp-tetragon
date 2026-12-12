@@ -254,6 +254,9 @@ func (s *Sensor) Destroy(unpin bool) error {
 }
 
 func (s *Sensor) findProgram(p *program.Program) error {
+	if p.CollectionSpec != nil {
+		return nil
+	}
 	pathname, err := config.FindProgramFile(p.Name)
 	if err != nil {
 		return err

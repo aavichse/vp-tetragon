@@ -64,9 +64,13 @@ func (s *Sensor) loadMap(bpfDir string, loaderCache *loaderCache, m *program.Map
 		return nil
 	}
 
-	spec, err := loaderCache.loadCollectionSpec(m.Prog.Name)
-	if err != nil {
-		return fmt.Errorf("failed to open collection '%s': %w", m.Prog.Name, err)
+	spec := m.Prog.CollectionSpec
+	if spec == nil {
+		var err error
+		spec, err = loaderCache.loadCollectionSpec(m.Prog.Name)
+		if err != nil {
+			return fmt.Errorf("failed to open collection '%s': %w", m.Prog.Name, err)
+		}
 	}
 	mapSpec, ok := spec.Maps[m.Name]
 	if !ok {

@@ -931,9 +931,13 @@ func doLoadProgram(
 		}
 	}
 
-	spec, err := ebpf.LoadCollectionSpec(load.Name)
-	if err != nil {
-		return nil, fmt.Errorf("loading collection spec failed: %w", err)
+	spec := load.CollectionSpec.Copy()
+	if spec == nil {
+		var err error
+		spec, err = ebpf.LoadCollectionSpec(load.Name)
+		if err != nil {
+			return nil, fmt.Errorf("loading collection spec failed: %w", err)
+		}
 	}
 
 	if err := handleKsymsRestricted(spec); err != nil {

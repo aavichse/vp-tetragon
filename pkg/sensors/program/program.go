@@ -114,6 +114,9 @@ type MultiUprobeAttachData struct {
 type Program struct {
 	// Name is the name of the BPF object file.
 	Name string
+	// CollectionSpec holds an optional validated snapshot. Never reopen Name
+	// for these programs, including on retry or re-enable.
+	CollectionSpec *ebpf.CollectionSpec
 	// Attach is the attachment point, e.g. the kernel function.
 	Attach string
 	// Label is the program section name to load from program.

@@ -42,6 +42,8 @@ func FromYAML(data string) (TracingPolicy, error) {
 	}
 
 	switch unstr.GetKind() {
+	case "CodePolicy":
+		return parseCodePolicy(data)
 	case v1alpha1.TPKindDefinition:
 		obj, err := TPContext.FromYAML(data)
 		if err != nil {

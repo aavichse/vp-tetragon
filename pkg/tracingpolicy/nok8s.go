@@ -174,6 +174,8 @@ func FromYAML(data string) (TracingPolicy, error) {
 	}
 
 	switch kind {
+	case "CodePolicy":
+		return parseCodePolicy(data)
 	case v1alpha1.TPKindDefinition:
 		var gtp GenericTracingPolicy
 		if err := json.Unmarshal(jsonBytes, &gtp, json.RejectUnknownMembers(true)); err != nil {

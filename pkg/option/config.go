@@ -49,6 +49,7 @@ type config struct {
 	EnableProcessNs      bool
 	EnableProcessCred    bool
 	EnableK8s            bool
+	VPCodePolicyDir      string
 	K8sKubeConfigPath    string
 	K8sControlPlaneRetry int
 

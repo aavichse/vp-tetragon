@@ -250,6 +250,10 @@ type GRPCTracingPolicy struct {
 	Domain string
 }
 
+func (gtp *GRPCTracingPolicy) Unwrap() tracingpolicy.TracingPolicy {
+	return gtp.TracingPolicy
+}
+
 func (gtp *GRPCTracingPolicy) TpDomain() string {
 	if gtp.Domain == "" {
 		return GrpcDomain

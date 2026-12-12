@@ -1,0 +1,16 @@
+apiVersion: vp.example.org/v1alpha1
+kind: CodePolicy
+metadata:
+  name: vp-demo-cat
+spec:
+  artifact: vp_demo.o
+  sha256: "660ae675d099545f2bc29646b6ee2638c56699b16412bb29aaefc7393465c3bf"
+  abi: vp-demo-exec-v1
+  mode: Monitor
+  selectors:
+    - matchBinaries:
+        - operator: In
+          values:
+            - /usr/bin/cat
+  parameters:
+    collectStatistics: true
