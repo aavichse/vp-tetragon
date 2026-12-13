@@ -19,6 +19,7 @@ var (
 		"raw_tp":         program.LoadRawTracepointProgram,
 		"cgrp_socket":    cgroup.LoadCgroupProgram,
 		"kprobe":         program.LoadKprobeProgram,
+		"uprobe":         program.LoadUprobeProgram,
 		"lsm":            program.LoadLSMProgram,
 		"socket":         program.LoadSeccompProgram,
 	}

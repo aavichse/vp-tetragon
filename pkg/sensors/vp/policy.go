@@ -16,6 +16,7 @@ import (
 const binaryPathSize = 256
 const maxBinaries = 64
 const demoSection = "tracepoint/sched_process_exec"
+const uprobeSection = "uprobe/vp_demo"
 
 type binaryKey [binaryPathSize]byte
 
@@ -70,11 +71,17 @@ func (policyHandler) PolicyHandler(tp tracingpolicy.TracingPolicy, filterID poli
 	if err != nil {
 		return nil, err
 	}
-	spec, err := approvedObject(cp.SHA256)
+	var p *program.Program
+	if u := cp.Uprobe; u != nil {
+		p = program.Builder(tracingpolicy.CodePolicyUprobeObject, u.Symbol, uprobeSection, "vp_demo", "uprobe")
+		p.AttachData = &program.UprobeAttachData{Path: u.Path, Symbol: u.Symbol}
+	} else {
+		p = program.Builder(tracingpolicy.CodePolicyExecObject, "sched/sched_process_exec", demoSection, "vp_demo", "tracepoint")
+	}
+	spec, err := approvedObject(cp.SHA256, p.Name, p.Label)
 	if err != nil {
 		return nil, err
 	}
-	p := program.Builder("vp_demo.o", "sched/sched_process_exec", demoSection, "vp_demo", "tracepoint")
 	p.CollectionSpec = spec
 	maps := []*program.Map{
 		program.MapBuilderSensor("vp_demo_count", p),

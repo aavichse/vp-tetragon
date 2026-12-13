@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
-// Execution counter for the vp-demo-exec-v1 CodePolicy ABI.
+// Filtered counter shared by the exec and uprobe CodePolicy ABIs.
 #include "vmlinux.h"
 #include "bpf_helpers.h"
 #include "bpf_d_path.h"
@@ -23,7 +23,11 @@ struct {
 	__type(value, __u64);
 } vp_demo_count SEC(".maps");
 
+#ifdef VP_UPROBE
+SEC("uprobe/vp_demo")
+#else
 SEC("tracepoint/sched_process_exec")
+#endif
 int vp_demo(void *ctx)
 {
 	struct task_struct *task = (void *)get_current_task();
@@ -35,7 +39,7 @@ int vp_demo(void *ctx)
 	char *path;
 	__u64 *count;
 
-	// At sched_process_exec, mm->exe_file refers to the new executable.
+	// For a library uprobe, mm->exe_file identifies the caller's executable.
 	// Do not depend on another exec probe having updated a shared process map.
 	if (probe_read(&mm, sizeof(mm), _(&task->mm)) || !mm)
 		return 0;

@@ -4,7 +4,7 @@ metadata:
   name: vp-demo-cat
 spec:
   artifact: vp_demo.o
-  sha256: "660ae675d099545f2bc29646b6ee2638c56699b16412bb29aaefc7393465c3bf"
+  sha256: "ce4d5fe2ecb13e4645df43c2c53f90049105c2597ae5bd5272e17fb13cb7016e"
   abi: vp-demo-exec-v1
   mode: Monitor
   selectors:

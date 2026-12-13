@@ -57,7 +57,7 @@ func TestCodePolicyDispatch(t *testing.T) {
 	if err != nil || s != nil {
 		t.Fatalf("ordinary TracingPolicy handled by VP: %v, %v", s, err)
 	}
-	tp, err := tracingpolicy.FromYAML(examplePolicy(t))
+	tp, err := tracingpolicy.FromYAML(examplePolicy(t, execExample))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestFilteredObject(t *testing.T) {
 	if spec.Programs["vp_demo"].SectionName != "tracepoint/sched_process_exec" {
 		t.Fatal("wrong hook")
 	}
-	if err := validateDemoABI(spec); err != nil {
+	if err := validateDemoABI(spec, demoSection); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -1,0 +1,19 @@
+apiVersion: vp.example.org/v1alpha1
+kind: CodePolicy
+metadata:
+  name: vp-demo-uprobe
+spec:
+  artifact: vp_uprobe.o
+  sha256: "b4c946e37463476e3f704b777f5b6e2bf055fe70a1b2116bb0b9044f405deb26"
+  abi: vp-demo-uprobe-v1
+  mode: Monitor
+  uprobe:
+    path: /opt/vp-demo/vp_target
+    symbol: vp_hit
+  selectors:
+    - matchBinaries:
+        - operator: In
+          values:
+            - /opt/vp-demo/vp_target
+  parameters:
+    collectStatistics: true

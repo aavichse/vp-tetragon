@@ -209,6 +209,10 @@ func (c *collection) stats() *tetragon.TracingPolicyStats {
 	if c.tracingpolicy == nil || !c.isEnabled() || c.isEmpty() {
 		return nil
 	}
+	// CodePolicy counts hits in its own map and has no selector actions.
+	if _, ok := tracingpolicy.AsCodePolicy(c.tracingpolicy); ok {
+		return nil
+	}
 
 	stats, err := policystats.GetPolicyStats(c.tracingpolicy)
 	if err != nil {

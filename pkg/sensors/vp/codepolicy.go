@@ -17,9 +17,9 @@ import (
 
 const maxObjectBytes = 4 << 20
 
-// Both files are relative to an operator-managed directory. Only the
-// digest selects a package. A policy cannot specify a filesystem path.
-func approvedObject(digest string) (*ebpf.CollectionSpec, error) {
+// Only the digest selects a package under the operator-managed directory.
+// The handler fixes the object name and section independently of the target path.
+func approvedObject(digest, object, section string) (*ebpf.CollectionSpec, error) {
 	dir := option.Config.VPCodePolicyDir
 	if dir == "" {
 		return nil, fmt.Errorf("CodePolicy disabled: --vp-code-policy-dir is unset")
@@ -44,7 +44,7 @@ func approvedObject(digest string) (*ebpf.CollectionSpec, error) {
 	if !found {
 		return nil, fmt.Errorf("CodePolicy artifact %s is not approved", digest)
 	}
-	data, err := readPackageFile(root, filepath.Join(digest, "vp_demo.o"), maxObjectBytes)
+	data, err := readPackageFile(root, filepath.Join(digest, object), maxObjectBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read CodePolicy artifact: %w", err)
 	}
@@ -55,8 +55,8 @@ func approvedObject(digest string) (*ebpf.CollectionSpec, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse CodePolicy ELF: %w", err)
 	}
-	if err := validateDemoABI(spec); err != nil {
-		return nil, fmt.Errorf("incompatible vp-demo-exec-v1 artifact: %w", err)
+	if err := validateDemoABI(spec, section); err != nil {
+		return nil, fmt.Errorf("incompatible %s artifact: %w", object, err)
 	}
 	return spec, nil
 }
@@ -84,16 +84,26 @@ func readPackageFile(root *os.Root, name string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-func validateDemoABI(spec *ebpf.CollectionSpec) error {
+func validateDemoABI(spec *ebpf.CollectionSpec, section string) error {
+	var typ ebpf.ProgramType
+	switch section {
+	case demoSection:
+		typ = ebpf.TracePoint
+	case uprobeSection:
+		// Linux uses BPF_PROG_TYPE_KPROBE for uprobes too.
+		typ = ebpf.Kprobe
+	default:
+		return fmt.Errorf("unsupported hook %q", section)
+	}
 	p := spec.Programs["vp_demo"]
-	if len(spec.Programs) != 1 || p == nil || p.Type != ebpf.TracePoint || p.SectionName != demoSection {
-		return fmt.Errorf("expected only vp_demo in %s", demoSection)
+	if len(spec.Programs) != 1 || p == nil || p.Type != typ || p.SectionName != section {
+		return fmt.Errorf("expected only vp_demo in %s", section)
 	}
 	if len(p.Instructions) == 0 || p.Instructions.Size() > 4096*8 {
 		return fmt.Errorf("program exceeds the 4096 instruction budget or is empty")
 	}
 	// bpf_d_path.h includes heap.h, which also declares heap_ro_zero.
-	// This tracepoint uses the per-CPU scratch map and needs no shared heap.
+	// Both hooks use the per-CPU scratch map and need no shared heap.
 	expected := map[string]struct {
 		typ                 ebpf.MapType
 		key, value, entries uint32

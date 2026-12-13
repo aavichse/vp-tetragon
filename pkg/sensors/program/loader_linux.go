@@ -1220,6 +1220,7 @@ func doLoadProgram(
 	}
 
 	if err := prog.Pin(pinPath); err != nil {
+		prog.Close()
 		return nil, fmt.Errorf("pinning '%s' to '%s' failed: %w", load.Label, pinPath, err)
 	}
 
@@ -1228,6 +1229,7 @@ func doLoadProgram(
 		if err := prog.Unpin(); err != nil {
 			logger.GetLogger().Warn(fmt.Sprintf("Unpinning '%s' failed", pinPath), logfields.Error, err)
 		}
+		prog.Close()
 		return nil, err
 	}
 

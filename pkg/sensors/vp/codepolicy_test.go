@@ -9,17 +9,24 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cilium/ebpf"
 	"github.com/cilium/tetragon/pkg/option"
 	"github.com/cilium/tetragon/pkg/policyconf"
 	"github.com/cilium/tetragon/pkg/policyfilter"
 	"github.com/cilium/tetragon/pkg/sensors"
+	"github.com/cilium/tetragon/pkg/sensors/program"
 	"github.com/cilium/tetragon/pkg/server"
 	"github.com/cilium/tetragon/pkg/tracingpolicy"
 )
 
-func examplePolicy(t *testing.T) string {
+const (
+	execExample   = "poc04-dynamic-codepolicy"
+	uprobeExample = "poc05-uprobe-codepolicy"
+)
+
+func examplePolicy(t *testing.T, poc string) string {
 	t.Helper()
-	data, err := os.ReadFile("../../../virtual-patching/pocs/poc04-dynamic-codepolicy/policy.yaml")
+	data, err := os.ReadFile(filepath.Join("../../../virtual-patching/pocs", poc, "policy.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +50,7 @@ func codePolicySensor(data string) (*sensors.Sensor, error) {
 }
 
 func TestCodePolicyContract(t *testing.T) {
-	data := examplePolicy(t)
+	data := examplePolicy(t, execExample)
 	tp, err := tracingpolicy.FromYAML(data)
 	if err != nil {
 		t.Fatal(err)
@@ -80,13 +87,17 @@ func installTestPackage(t *testing.T, object string) (data, path string) {
 	t.Helper()
 	raw, err := os.ReadFile(object)
 	if os.IsNotExist(err) && os.Getenv("VP_TEST_BPF_LIB") == "" {
-		t.Skip("run make -C virtual-patching/sensors/vp-demo to check CodePolicy packages")
+		t.Skip("run make -C virtual-patching/sensors/vp-demo package uprobe to check CodePolicy packages")
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(raw))
-	data = examplePolicy(t)
+	poc := execExample
+	if filepath.Base(object) == tracingpolicy.CodePolicyUprobeObject {
+		poc = uprobeExample
+	}
+	data = examplePolicy(t, poc)
 	tp, err := tracingpolicy.FromYAML(data)
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +110,7 @@ func installTestPackage(t *testing.T, object string) (data, path string) {
 	if err := os.Mkdir(filepath.Join(dir, digest), 0700); err != nil {
 		t.Fatal(err)
 	}
-	path = filepath.Join(dir, digest, "vp_demo.o")
+	path = filepath.Join(dir, digest, filepath.Base(object))
 	if err := os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -107,6 +118,70 @@ func installTestPackage(t *testing.T, object string) (data, path string) {
 		t.Fatal(err)
 	}
 	return data, path
+}
+
+func TestUprobeContract(t *testing.T) {
+	data := examplePolicy(t, uprobeExample)
+	if _, err := tracingpolicy.FromYAML(data); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range [][2]string{
+		{"vp_uprobe.o", "vp_demo.o"},
+		{"vp-demo-uprobe-v1", "vp-demo-exec-v1"},
+		{"  uprobe:\n    path: /opt/vp-demo/vp_target\n    symbol: vp_hit\n", ""},
+		{"/opt/vp-demo/vp_target", "relative"},
+		{"/opt/vp-demo/vp_target", "/opt/../target"},
+		{"/opt/vp-demo/vp_target", "/"},
+		{"vp_hit", ""},
+		{"vp_hit", "two symbols"},
+		{"vp_hit", strings.Repeat("x", 513)},
+		{"vp_hit", "vp_hit\n    offset: 1"},
+		{"Monitor", "Enforce"},
+	} {
+		modified := strings.Replace(data, change[0], change[1], 1)
+		if _, err := tracingpolicy.FromYAML(modified); err == nil {
+			t.Errorf("accepted %q -> %q", change[0], change[1])
+		}
+	}
+	exec := strings.Replace(examplePolicy(t, execExample), "  selectors:", "  uprobe: {path: /bin/cat, symbol: main}\n  selectors:", 1)
+	if _, err := tracingpolicy.FromYAML(exec); err == nil {
+		t.Error("exec policy accepted a uprobe")
+	}
+}
+
+func TestUprobePackage(t *testing.T) {
+	data, path := installTestPackage(t, filepath.Join(vpBuildDir, "vp_uprobe.o"))
+	// A library and the executable selected by matchBinaries can differ.
+	data = strings.Replace(data, "/opt/vp-demo/vp_target", "/opt/libdemo.so", 1)
+	s, err := codePolicySensor(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := s.Progs[0]
+	want := program.UprobeAttachData{Path: "/opt/libdemo.so", Symbol: "vp_hit"}
+	if got, ok := p.AttachData.(*program.UprobeAttachData); !ok || *got != want ||
+		p.Type != "uprobe" || p.RetProbe || p.Label != uprobeSection || !p.ErrorFatal {
+		t.Fatalf("incorrect uprobe descriptor: %+v", p)
+	}
+	if validateDemoABI(p.CollectionSpec, demoSection) == nil {
+		t.Error("uprobe accepted as exec tracepoint")
+	}
+	spec := p.CollectionSpec.Copy()
+	spec.Programs["vp_demo"].SectionName = "kprobe/vp_demo"
+	if validateDemoABI(spec, uprobeSection) == nil {
+		t.Error("accepted kernel probe with same BPF program type")
+	}
+	spec = p.CollectionSpec.Copy()
+	spec.Programs["vp_demo"].Type = ebpf.TracePoint
+	if validateDemoABI(spec, uprobeSection) == nil {
+		t.Error("accepted wrong BPF program type")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FindPrograms(); err != nil {
+		t.Fatalf("uprobe reopened approved object: %v", err)
+	}
 }
 
 func TestCodePolicyPackage(t *testing.T) {
@@ -126,12 +201,12 @@ func TestCodePolicyPackage(t *testing.T) {
 	}
 	spec := a.Progs[0].CollectionSpec.Copy()
 	spec.Maps["vp_demo_bins"].KeySize++
-	if validateDemoABI(spec) == nil {
+	if validateDemoABI(spec, demoSection) == nil {
 		t.Fatal("accepted incompatible map layout")
 	}
 	spec = a.Progs[0].CollectionSpec.Copy()
 	spec.Programs["vp_demo"].SectionName = "unexpected"
-	if validateDemoABI(spec) == nil {
+	if validateDemoABI(spec, demoSection) == nil {
 		t.Fatal("accepted incompatible hook")
 	}
 	checkRejected := func(want string) {
