@@ -1,183 +1,130 @@
-# Dynamic CodePolicy in vp-tetragon
+# What the fork adds
 
-**A sensor team can release new monitoring code without releasing a new
-Tetragon agent, as long as the code fits a contract the agent already
-supports.** The team ships a compiled eBPF program and a YAML policy.
-An operator reviews and approves the program. Tetragon loads it at runtime
-and manages its lifetime like other sensors.
+Of the 106 CVEs we assessed, **63% can be mitigated using native Tetragon YAML policies**.
 
-For example, suppose two applications call the same function in a shared
-library. You want to count calls from each application separately. Build
-the uprobe counter once, then submit two policies with different names and
-caller paths. Both reference the same approved object. Each gets its own
-counter, and deleting one leaves the other running.
+The fork extends Tetragon with **CodePolicy**, a policy type that lets a running agent load and manage independently compiled eBPF sensors. It targets cases where the mitigation needs application-specific logic beyond the hooks, selectors and actions available in native YAML. The remaining 37% is a set of candidates for further assessment. We have not established how many CodePolicy can cover.
 
-This fork implements two monitor-only examples and an experimental virtual patch. CodePolicy is a local
-and gRPC policy format in this fork. It has no Kubernetes CRD.
+With a native `TracingPolicy`, the author selects behavior already implemented by Tetragon. With a `CodePolicy`, the author also supplies the program that decides what to do when a hook fires. **The agent owns loading, authorization and lifecycle. The sensor owns the mitigation.** This split lets the sensor team release compatible patches without rebuilding Tetragon or deploying a separate userspace daemon per CVE.
 
-| Demo | Behavior | Object | Supported ABI |
-| --- | --- | --- | --- |
-| [PoC4 — Process execution](virtual-patching/pocs/poc04-dynamic-codepolicy/README.md) | Executions of selected binaries | `vp_demo.o` | `vp-demo-exec-v1` |
-| [PoC5 — Function entry](virtual-patching/pocs/poc05-uprobe-codepolicy/README.md) | Calls to a named function in an executable or shared library | `vp_uprobe.o` | `vp-demo-uprobe-v1` |
-| [PoC6 — PHP upload progress](virtual-patching/pocs/poc06-php2shell-codepolicy/README.md) | Monitor or suppress the default progress field | `php2shell.o` | `vp-uprobe-v1` |
+## What ships with a patch
 
-PoC6 requires a separate target approval even in Monitor because the mode
-can change at runtime. Follow its walkthrough for rollout and rollback.
-The counter examples below illustrate PoC4 and PoC5.
+| Component | Responsibility | Example from PoC6 |
+| --- | --- | --- |
+| Compiled eBPF object | Implements the application-specific decision, state updates and intervention. | [php2shell.c](virtual-patching/sensors/php2shell/php2shell.c) and [multipart.h](virtual-patching/sensors/php2shell/multipart.h) compile into `php2shell.o`. |
+| YAML manifest | Identifies the object by SHA-256, selects the loader contract, defines the target and callers, and sets the initial mode. | [policy.yaml](virtual-patching/pocs/poc06-php2shell-codepolicy/policy.yaml) selects the PHP callback for Apache workers. |
+| Operator approvals | Authorize the reviewed object and, for enforcement-capable probes, the target build, callback, callers and any layout bindings. | The operator maintains `approved.sha256` and `approved-targets.json` outside the package. |
 
-## What makes the policy dynamic?
+The **application binary interface (ABI)** is the contract between the sensor and the loader. For example, `vp-uprobe-v1` accepts one function-entry program in the `uprobe/vp_patch` section, a defined set of BPF maps and a bounded set of read-only constants. The loader checks the program type, instruction budget and map layouts before loading it.
 
-A standard TracingPolicy configures logic that Tetragon already provides.
-CodePolicy also identifies the compiled program that implements the
-monitoring logic. The **application binary interface (ABI)** defines what
-the agent expects from that program, including the hook, program section
-and map layouts. This contract determines which changes can ship independently.
+Changing the target or initial mode can be a manifest change. Changing the mitigation within that contract requires a new object, digest and review. Adding a new hook type or incompatible map layout requires a compatible agent release. This is the boundary of independent sensor delivery.
 
-| Change | What to release |
-| --- | --- |
-| Count a different executable or select another uprobe symbol | Edit the YAML and add a new policy instance. Reuse the approved object. |
-| Change how the program counts hits while keeping the same ABI | Build a new package, review the new object and approve its digest. The running agent can load it. |
-| Add a new hook type, change a map layout or introduce a new selector | Extend the agent's parser or sensor adapter as needed and ship a compatible agent first. |
+## Walkthrough of a PHP virtual patch
 
-## What ships in a package?
+PoC6 aims to suppress PHP session upload progress while allowing the file upload to complete. The relevant callback runs inside PHP. The sensor needs to interpret an application structure, track multipart events across calls and act before PHP processes a matching field. The fork keeps that PHP-specific code out of the Go loader.
 
-A package contains two files. The **ELF object** holds the compiled eBPF
-program and its map definitions. The **manifest** identifies that object
-and supplies the settings for one policy instance. The source code,
-compiler and demo application stay outside the package.
+The example below uses an explicit target and requests a build-specific field binding. The package build supplies the real digest. The operator must approve the binding for the target build.
 
-```text
-<vp-code-policy-dir>/             # operator-managed directory on the agent host
-├── approved.sha256               # local approvals, one object digest per line
-└── <sha256-of-vp_uprobe.o>/      # one installed PoC5 package
-    ├── vp_uprobe.o
-    └── policy.yaml
+```yaml
+apiVersion: vp.example.org/v1alpha1
+kind: CodePolicy
+metadata:
+  name: php2shell-protection
+spec:
+  artifact: php2shell.o
+  sha256: "<SHA-256 of the reviewed object>"
+  abi: vp-uprobe-v1
+  mode: Monitor
+  uprobe:
+    path: /usr/lib/apache2/modules/libphp8.3.so
+    symbol: php_session_rfc1867_callback
+    fields:
+      vp_offset_name:
+        struct: multipart_event_formdata
+        member: name
+  selectors:
+    - matchBinaries:
+        - operator: In
+          values:
+            - /usr/sbin/apache2
+  parameters:
+    collectStatistics: true
 ```
 
-Three identifiers serve different purposes in the
-[complete PoC5 manifest](virtual-patching/pocs/poc05-uprobe-codepolicy/policy.yaml).
+Three different locations matter here. `artifact` identifies the sensor code. `uprobe.path` identifies the library containing the function. `matchBinaries` selects the executable calling that function. Another process can map the same PHP library without being selected by this policy.
 
-- `metadata.name` identifies the running instance for list, disable and delete.
-- `spec.sha256` identifies the exact object bytes. It covers the object alone,
-  so several manifests can reuse one build.
-- `spec.abi` selects a supported contract. The demo contracts require fixed
-  filenames. The patch contract accepts a single approved object filename.
-
-The build writes the digest into the generated manifest. The operator keeps
-`approved.sha256` separate from the release. A digest check verifies that
-the installed bytes match the reviewed build. **Review still matters.**
-The digest alone cannot establish who published the code or what it does.
-Restrict both package installation and policy submission to trusted operators.
-
-## How a policy becomes a running sensor
+### From manifest to attached program
 
 ```mermaid
 sequenceDiagram
     participant O as Operator
-    participant D as Agent package directory
-    participant T as Tetragon
+    participant A as Tetragon agent
+    participant R as Local package directory
     participant K as Linux kernel
-    O->>D: Install reviewed package and approve object digest
-    O->>T: Submit policy.yaml with tetra tracingpolicy add
-    T->>T: Validate manifest and compile binary selectors
-    T->>D: Read approvals and the object selected by digest
-    D-->>T: Approval list and object bytes
-    T->>T: Check SHA-256, program section, limits and maps
-    T->>K: Create private maps, populate selectors and attach program
-    K-->>K: Increment the policy counter on matching events
-    O->>T: Disable or delete the policy
-    T->>K: Detach program and release private maps
+    O->>R: Install reviewed object and approvals
+    O->>A: Submit CodePolicy YAML via tetra
+    A->>R: Read object by digest and check approvals
+    A->>A: Validate ABI and select targets
+    loop Each approved target build
+        A->>A: Resolve function and field offsets
+        A->>K: Load configured program and initialize policy maps
+        A->>K: Attach uprobe to verified target
+    end
+    O->>A: Switch mode
+    A->>K: Update shared policy configuration
+    O->>A: Disable policy
+    A->>K: Detach programs and release maps
 ```
 
-The operator enables package loading once with
-`--vp-code-policy-dir=<absolute directory>`. It is disabled by default.
-**The CLI sends only YAML.** The agent must already have the approved
-object on its filesystem. It uses a validated in-memory snapshot for map
-creation and program loading. An unapproved digest, mismatched object or
-unsupported ABI stops activation.
+1. **Validate the package.** The operator enables the loader with `--vp-code-policy-dir`. The CLI submits YAML only. The agent reads the object from the local digest directory, checks approval, hashes the bytes and validates the ABI. Map creation and program loading use that validated in-memory snapshot.
+2. **Select the targets.** An explicit path selects one ELF file. Alternatively, `discover: true` scans executable mappings of selected callers at policy creation. The loader deduplicates paths, ignores deleted mappings and selects up to 16 approved targets. It rejects an empty selection or an ambiguous callback. Recreate the policy to discover newly installed targets.
+3. **Resolve the function and its data layout.** The function offset tells the kernel where to attach. A member offset tells the sensor where to read a field inside an application structure. These values can vary independently between builds.
+4. **Configure each program.** The agent creates one program instance per target and binds its resolved member offsets to read-only constants such as `vp_offset_name`. The instances share the policy’s caller filter, mode, request state and counters. Other policies have separate maps.
+5. **Attach to the verified file.** The kernel verifier checks the program. Before attaching, the agent checks the target architecture and digest and uses the verified open file for the uprobe. This keeps a path replacement from redirecting the attachment to another build.
 
-In PoC5, the following excerpt from `spec` separates the function's location
-from the application whose calls count.
+### Automatic resolution and manual declarations
 
-```yaml
-uprobe:
-  path: /opt/vp-demo/libvp.so
-  symbol: vp_hit
-selectors:
-  - matchBinaries:
-      - operator: In
-        values:
-          - /opt/vp-demo/caller
-```
+| Input | Automatic path | Explicit path |
+| --- | --- | --- |
+| Target | `discover: true` selects approved mappings of running callers. | Set `uprobe.path` to an agent-visible ELF file. |
+| Function | Resolve the approved symbol from the ELF or a matching debug file. The symbol can be omitted from YAML when approval is unambiguous. | Specify `symbol` or an approved absolute ELF `fileOffset`. |
+| Structure member | Resolve a named 64-bit pointer member from DWARF type information in the target or debug file. | Declare an approved byte `offset` under the field binding. |
 
-The uprobe attaches to `vp_hit` in the library. On each hit the program
-checks the current process's executable against the policy's allowlist.
-Only calls from `/opt/vp-demo/caller` increment this instance's counter.
-The [live tests](virtual-patching/pocs/poc05-uprobe-codepolicy/results.md)
-demonstrate this with two callers and independent policies.
+For stripped binaries, a separate debug file must match its approved digest and the target’s GNU build ID. If debug information is unavailable, an operator can supply verified offsets for that build. YAML cannot override the approved values. A requested binding that cannot be resolved fails policy creation. If neither YAML nor approvals declare a binding, PoC6 retains its compiled default of eight bytes without layout verification.
 
-### Updates, rollback and removal
+### What happens on each upload
 
-- **Disable and re-enable** to detach and reattach the same snapshot.
-  Re-enable creates fresh maps and resets the count to zero.
-- **Upgrade or roll back** by adding a manifest for the desired approved
-  digest under a new name, checking its results, then deleting the old
-  instance. Both count during the overlap. To reuse a name, delete it
-  first. The PoC provides no atomic swap or counter migration.
-- **Revoke a build** by removing its approval and deleting existing
-  instances. Approval changes affect future additions and restores.
-  Replacing files on disk leaves running instances unchanged.
+The entry probe checks the caller and resets per-thread state when a multipart request starts. On a form-data event it reads the field name using the configured member offset. The compiled sensor compares that name with `PHP_SESSION_UPLOAD_PROGRESS`.
 
-## Developing packages in a separate repository
+- **Monitor** records the match and leaves the request unchanged.
+- **Enforce** attempts to rename the matching field in worker memory before PHP processes it. This affects legitimate progress tracking too. The sensor counts successful writes, failed writes and read errors separately. The diagnostic array-field threshold does not trigger enforcement.
 
-**Today** the [sensor source](virtual-patching/sensors/vp-demo/vp_demo.c)
-and [package Makefile](virtual-patching/sensors/vp-demo/Makefile) live
-in this fork. The sensor has its own build targets. From the repository
-root in the development container, build both packages with
+The probe makes the decision synchronously. The agent stays out of the per-request decision. Switching modes updates the shared `policy_conf` map without reattaching the programs. Both modes load the same write-capable object, so both require target approval and kernel support for the write helper.
+
+### Rollout and rollback
 
 ```sh
-make -C virtual-patching/sensors/vp-demo package uprobe
+tetra tracingpolicy add "$package/policy.yaml"
+tetra tracingpolicy list
+tetra tracingpolicy set-mode php2shell-protection enforce
+tetra tracingpolicy set-mode php2shell-protection monitor
+tetra tracingpolicy disable php2shell-protection
+tetra tracingpolicy delete php2shell-protection
 ```
 
-The build prints a directory for each package under
-`virtual-patching/sensors/vp-demo/build/packages/`. Use the generated
-`policy.yaml` for your build because compiler changes can affect the digest.
-The [PoC5 walkthrough](virtual-patching/pocs/poc05-uprobe-codepolicy/README.md#build-and-run-the-example)
-covers installation, approval, activation and checking the counter.
+These commands illustrate the lifecycle. Check the [PoC6 counters and application behavior](virtual-patching/pocs/poc06-php2shell-codepolicy/README.md#exercise-and-roll-back) before switching to Enforce. Re-enabling a disabled policy creates fresh maps and restores the manifest mode. Delete active instances when revoking approval. Editing the approval file alone leaves already loaded programs running.
 
-**Proposed split.** A separate sensor repository could own the eBPF source,
-manifest templates, fixtures, tests and release pipeline. The agent repository
-would own the supported ABIs, package validation, attachment and lifecycle.
+CodePolicy currently supports local files and gRPC. The fork has no CodePolicy Kubernetes CRD, namespace selectors or workload selectors. The agent host must protect the package directory, approval files and management socket.
 
-```mermaid
-flowchart TD
-    A["Agent repository"] --> B["Tetragon release with supported ABIs"]
-    A -->|"Pinned headers and build settings"| C["Sensor repository CI"]
-    D["Sensor source, manifest templates and tests"] --> C
-    C -->|"Build and test against a compatible agent"| E["Release package with ELF and YAML"]
-    E --> F["Operator review and installation"]
-    F --> G["Approved packages on the agent host"]
-    B --> H["Running Tetragon agent"]
-    G -->|"Load when a policy is added"| H
-```
+## Evidence from the fork
 
-To move the current sensor out of this tree, replace the Makefile's relative
-paths to the PoC templates with local paths. Make the Tetragon source root
-configurable and pin a compatible revision for `bpf/Makefile.defs` and the
-BPF headers. Record the toolchain and agent revisions tested for each
-release. CI can then compile the object, generate the manifest, test the
-package against that agent and publish the two files together.
+| Prototype | Evidence | Remaining question |
+| --- | --- | --- |
+| [PoC4 · Dynamic execution counter](virtual-patching/pocs/poc04-dynamic-codepolicy/README.md) | [VM regression results](virtual-patching/pocs/poc05-uprobe-codepolicy/results.md) recorded five selected executions and zero unrelated executions per cycle. | Can we operate the approval and distribution process across hosts? |
+| [PoC5 · Function entry probes](virtual-patching/pocs/poc05-uprobe-codepolicy/results.md) | Live VM tests verified executable and shared-library caller filtering, independent counters, re-enable and cleanup through the agent and CLI. | How much overhead do frequently called application functions add? |
+| [PoC6 · PHP upload progress](virtual-patching/pocs/poc06-php2shell-codepolicy/README.md) | Builds and nonprivileged tests cover [discovery and debug metadata](pkg/sensors/vp/discovery_test.go), manual offsets and [callback logic with simulated helpers](virtual-patching/sensors/php2shell/multipart_test.c). | Kernel attachment, live mode switching and PHP behavior still need privileged end-to-end validation. |
 
-The operator can distribute those files through an existing release system.
-The current agent reads local packages only. It has no dependency on the
-sensor repository at runtime and does not fetch releases or approve them
-automatically.
+**PoC6 is experimental.** It targets the upload-progress path associated with CVE-2026-109618 and CVE-2026-109619. A successful write does not prove that either CVE is fully mitigated. The [PHP security advisory](https://www.php.net/archive/2026.php#2026-10-21-5) describes the vendor fixes and limitations of temporary measures.
 
-## Follow the implementation
+For a code walkthrough, see the [package lifecycle](CODEPOLICY.md), [policy parser](pkg/tracingpolicy/codepolicy.go), [target discovery](pkg/sensors/vp/discovery.go), [layout resolver](pkg/sensors/vp/layout.go) and [patch loader](pkg/sensors/vp/patch.go).
 
-[Parse the YAML](pkg/tracingpolicy/codepolicy.go) →
-[build the sensor and selectors](pkg/sensors/vp/policy.go) →
-[verify the approved object](pkg/sensors/vp/codepolicy.go) →
-[load and attach the program](pkg/sensors/program/loader_linux.go).
-The [runtime tests](pkg/sensors/vp/policy_runtime_test.go) exercise both
-hooks, filtering, failed attachment and cleanup.
+[Upstream Tetragon README](README.md)
