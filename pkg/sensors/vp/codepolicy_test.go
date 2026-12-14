@@ -86,8 +86,12 @@ func TestCodePolicyContract(t *testing.T) {
 func installTestPackage(t *testing.T, object string) (data, path string) {
 	t.Helper()
 	raw, err := os.ReadFile(object)
-	if os.IsNotExist(err) && os.Getenv("VP_TEST_BPF_LIB") == "" {
-		t.Skip("run make -C virtual-patching/sensors/vp-demo package uprobe to check CodePolicy packages")
+	env := "VP_TEST_BPF_LIB"
+	if filepath.Base(object) == "php2shell.o" {
+		env = "VP_TEST_PATCH_LIB"
+	}
+	if os.IsNotExist(err) && os.Getenv(env) == "" {
+		t.Skipf("build %s to check CodePolicy packages", object)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -96,6 +100,8 @@ func installTestPackage(t *testing.T, object string) (data, path string) {
 	poc := execExample
 	if filepath.Base(object) == tracingpolicy.CodePolicyUprobeObject {
 		poc = uprobeExample
+	} else if filepath.Base(object) == "php2shell.o" {
+		poc = patchExample
 	}
 	data = examplePolicy(t, poc)
 	tp, err := tracingpolicy.FromYAML(data)
@@ -150,7 +156,7 @@ func TestUprobeContract(t *testing.T) {
 }
 
 func TestUprobePackage(t *testing.T) {
-	data, path := installTestPackage(t, filepath.Join(vpBuildDir, "vp_uprobe.o"))
+	data, path := installTestPackage(t, filepath.Join(demoBuildDir(), "vp_uprobe.o"))
 	// A library and the executable selected by matchBinaries can differ.
 	data = strings.Replace(data, "/opt/vp-demo/vp_target", "/opt/libdemo.so", 1)
 	s, err := codePolicySensor(data)
@@ -185,7 +191,7 @@ func TestUprobePackage(t *testing.T) {
 }
 
 func TestCodePolicyPackage(t *testing.T) {
-	data, path := installTestPackage(t, filepath.Join(vpBuildDir, "vp_demo.o"))
+	data, path := installTestPackage(t, filepath.Join(demoBuildDir(), "vp_demo.o"))
 	a, err := codePolicySensor(data)
 	if err != nil {
 		t.Fatal(err)

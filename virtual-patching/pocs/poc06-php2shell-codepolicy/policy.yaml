@@ -1,0 +1,19 @@
+apiVersion: vp.example.org/v1alpha1
+kind: CodePolicy
+metadata:
+  name: php2shell-protection
+spec:
+  artifact: php2shell.o
+  sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+  abi: vp-uprobe-v1
+  mode: Monitor
+  uprobe:
+    path: /usr/lib/apache2/modules/libphp8.3.so
+    symbol: php_session_rfc1867_callback
+  selectors:
+    - matchBinaries:
+        - operator: In
+          values:
+            - /usr/sbin/apache2
+  parameters:
+    collectStatistics: true

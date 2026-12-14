@@ -74,7 +74,13 @@ func PolicyYAMLSetMode(data []byte, mode string) ([]byte, error) {
 		return nil, fmt.Errorf("spec has unexpected type: %T", specRaw)
 	}
 
-	if err := specSetMode(spec, mode); err != nil {
+	if m.Object["kind"] == "CodePolicy" {
+		if mode == "monitor" {
+			spec["mode"] = "Monitor"
+		} else {
+			spec["mode"] = "Enforce"
+		}
+	} else if err := specSetMode(spec, mode); err != nil {
 		return nil, err
 	}
 

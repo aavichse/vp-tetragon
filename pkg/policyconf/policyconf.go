@@ -61,7 +61,7 @@ func ModeFromBPFMap(fname string) (Mode, error) {
 
 func PolicyMode(tp tracingpolicy.TracingPolicy) (Mode, error) {
 	// The execution counter has no policy_conf map and cannot enforce.
-	if _, ok := tracingpolicy.AsCodePolicy(tp); ok {
+	if cp, ok := tracingpolicy.AsCodePolicy(tp); ok && !cp.CanEnforce() {
 		return MonitorOnlyMode, nil
 	}
 	fname := filepath.Join(bpf.MapPrefixPath(), tracingpolicy.PolicyDir(tp.TpDomain(), tp.TpNamespace(), tp.TpName()), PolicyConfMapName)

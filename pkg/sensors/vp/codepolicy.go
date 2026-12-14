@@ -18,8 +18,8 @@ import (
 const maxObjectBytes = 4 << 20
 
 // Only the digest selects a package under the operator-managed directory.
-// The handler fixes the object name and section independently of the target path.
-func approvedObject(digest, object, section string) (*ebpf.CollectionSpec, error) {
+// The parser restricts the object to a single filename.
+func approvedObject(digest, object string) (*ebpf.CollectionSpec, error) {
 	dir := option.Config.VPCodePolicyDir
 	if dir == "" {
 		return nil, fmt.Errorf("CodePolicy disabled: --vp-code-policy-dir is unset")
@@ -55,9 +55,6 @@ func approvedObject(digest, object, section string) (*ebpf.CollectionSpec, error
 	if err != nil {
 		return nil, fmt.Errorf("parse CodePolicy ELF: %w", err)
 	}
-	if err := validateDemoABI(spec, section); err != nil {
-		return nil, fmt.Errorf("incompatible %s artifact: %w", object, err)
-	}
 	return spec, nil
 }
 
@@ -84,6 +81,11 @@ func readPackageFile(root *os.Root, name string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
+type mapLayout struct {
+	typ                 ebpf.MapType
+	key, value, entries uint32
+}
+
 func validateDemoABI(spec *ebpf.CollectionSpec, section string) error {
 	var typ ebpf.ProgramType
 	switch section {
@@ -104,15 +106,16 @@ func validateDemoABI(spec *ebpf.CollectionSpec, section string) error {
 	}
 	// bpf_d_path.h includes heap.h, which also declares heap_ro_zero.
 	// Both hooks use the per-CPU scratch map and need no shared heap.
-	expected := map[string]struct {
-		typ                 ebpf.MapType
-		key, value, entries uint32
-	}{
+	expected := map[string]mapLayout{
 		"vp_demo_bins":    {ebpf.Hash, binaryPathSize, 1, maxBinaries},
 		"vp_demo_count":   {ebpf.Array, 4, 8, 1},
 		"buffer_heap_map": {ebpf.PerCPUArray, 4, 4096 + 256, 1},
 		"heap_ro_zero":    {ebpf.Array, 4, 26232, 1},
 	}
+	return validateMaps(spec, expected)
+}
+
+func validateMaps(spec *ebpf.CollectionSpec, expected map[string]mapLayout) error {
 	for name, want := range expected {
 		m := spec.Maps[name]
 		if m == nil || m.Type != want.typ || m.KeySize != want.key || m.ValueSize != want.value ||
@@ -121,7 +124,7 @@ func validateDemoABI(spec *ebpf.CollectionSpec, section string) error {
 		}
 	}
 	if len(spec.Maps) != len(expected) {
-		return fmt.Errorf("unexpected maps in execution counter: %v", spec.Maps)
+		return fmt.Errorf("unexpected maps in CodePolicy artifact")
 	}
 	return nil
 }

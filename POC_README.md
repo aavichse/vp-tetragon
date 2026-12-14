@@ -12,13 +12,18 @@ the uprobe counter once, then submit two policies with different names and
 caller paths. Both reference the same approved object. Each gets its own
 counter, and deleting one leaves the other running.
 
-This fork implements two **monitor-only** examples. CodePolicy is a local
+This fork implements two monitor-only examples and an experimental virtual patch. CodePolicy is a local
 and gRPC policy format in this fork. It has no Kubernetes CRD.
 
-| Demo | What it counts | Object | Supported ABI |
+| Demo | Behavior | Object | Supported ABI |
 | --- | --- | --- | --- |
 | [PoC4 — Process execution](virtual-patching/pocs/poc04-dynamic-codepolicy/README.md) | Executions of selected binaries | `vp_demo.o` | `vp-demo-exec-v1` |
 | [PoC5 — Function entry](virtual-patching/pocs/poc05-uprobe-codepolicy/README.md) | Calls to a named function in an executable or shared library | `vp_uprobe.o` | `vp-demo-uprobe-v1` |
+| [PoC6 — PHP upload progress](virtual-patching/pocs/poc06-php2shell-codepolicy/README.md) | Monitor or suppress the default progress field | `php2shell.o` | `vp-uprobe-v1` |
+
+PoC6 requires a separate target approval even in Monitor because the mode
+can change at runtime. Follow its walkthrough for rollout and rollback.
+The counter examples below illustrate PoC4 and PoC5.
 
 ## What makes the policy dynamic?
 
@@ -55,8 +60,8 @@ Three identifiers serve different purposes in the
 - `metadata.name` identifies the running instance for list, disable and delete.
 - `spec.sha256` identifies the exact object bytes. It covers the object alone,
   so several manifests can reuse one build.
-- `spec.abi` selects a supported contract. The agent requires the corresponding
-  fixed filename in `spec.artifact`.
+- `spec.abi` selects a supported contract. The demo contracts require fixed
+  filenames. The patch contract accepts a single approved object filename.
 
 The build writes the digest into the generated manifest. The operator keeps
 `approved.sha256` separate from the release. A digest check verifies that

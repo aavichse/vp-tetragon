@@ -307,7 +307,17 @@ func uprobeAttachSingle(load *Program, prog *ebpf.Program, spec *ebpf.ProgramSpe
 	}
 
 	linkFn := func() (link.Link, error) {
-		exec, err := link.OpenExecutable(data.Path)
+		path := data.Path
+		if data.TargetSHA256 != "" {
+			f, err := openVerifiedTarget(data)
+			if err != nil {
+				return nil, err
+			}
+			defer f.Close()
+			// Keep the verified inode across symbol resolution and perf_event_open.
+			path = fmt.Sprintf("/proc/self/fd/%d", f.Fd())
+		}
+		exec, err := link.OpenExecutable(path)
 		if err != nil {
 			return nil, err
 		}

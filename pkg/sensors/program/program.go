@@ -90,6 +90,7 @@ type MultiKprobeAttachData struct {
 }
 
 type UprobeAttachData struct {
+	TargetSHA256 string // Optional digest checked on every attach and relink.
 	Path         string
 	Symbol       string
 	Address      uint64

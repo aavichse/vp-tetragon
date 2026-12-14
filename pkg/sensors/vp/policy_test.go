@@ -66,10 +66,15 @@ func TestCodePolicyDispatch(t *testing.T) {
 	}
 }
 
-const vpBuildDir = "../../../virtual-patching/sensors/vp-demo/build"
+func demoBuildDir() string {
+	if dir := os.Getenv("VP_TEST_BPF_LIB"); dir != "" {
+		return dir
+	}
+	return "../../../virtual-patching/sensors/vp-demo/build"
+}
 
 func TestFilteredObject(t *testing.T) {
-	object := filepath.Join(vpBuildDir, "vp_demo.o")
+	object := filepath.Join(demoBuildDir(), "vp_demo.o")
 	if _, err := os.Stat(object); os.IsNotExist(err) {
 		t.Skip("run make -C virtual-patching/sensors/vp-demo to check the object")
 	}
